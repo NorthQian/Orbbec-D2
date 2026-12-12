@@ -1,107 +1,141 @@
-# Orbbec D2 深度相机 · ROS 2 Humble
+# Orbbec D2 · ROS 2 Humble 工作空间
 
-在 ROS 2 中发布 Orbbec Mx6000 TornadoD2 的毫米深度图和可选红外图。包名为 `orbbec_d2_camera`，提供 C++ 取流节点、Python 伪彩预览和话题自检工具。预览通过 ROS 话题获取画面，不重复打开相机，不保存图像。
+`orbbec_d2_camera` 通过 OpenNI2 读取 D2 的深度和红外数据。C++ 节点 `d2_node` 独占相机，Python 节点 `d2_viewer` 和 `d2_check` 通过 ROS 2 订阅图像。预览与自检都不保存图像。
 
-实测环境为 Ubuntu 22.04 x86_64、ROS 2 Humble、USB 3.0 和深度接口 `2bc5:060d`。标准输出为 **640 × 400，约 30 Hz**。本项目只在 D2 上验证过，未测试 D2 Pro。
-
-## 快速启动
-
-从 Orbbec-D2 仓库根目录进入工作空间。首次克隆请先完成下方的[安装与构建](#安装与构建)。后续命令均在 `orbbec_d2_ws/` 中执行。
-
-```bash
-cd orbbec_d2_ws
-./start.sh
-```
-
-桌面环境默认打开深度预览，无图形会话时只发布话题。白框显示中心 21 × 21 像素中落在标称量程内的读数中位数。近处偏红，远处偏蓝，黑色表示无回波，灰色表示超出 300–1300 毫米的标称量程。按 **Q**、**Esc**、关闭窗口或在终端按 **Ctrl+C** 停止。
-
-下列命令任选一条，同一时间只启动一个驱动。
-
-```bash
-# 无窗口，只发布深度
-./start.sh preview:=false
-
-# 同时发布深度和红外，显示深度预览
-./start.sh enable_ir:=true preview:=true
-```
+[安装与构建](#安装与构建) · [日常启动](#日常启动) · [双流自检](#双流自检) · [话题与参数](#话题与参数) · [故障排查](#故障排查)
 
 ## 安装与构建
 
-### 1. 准备环境
+实测环境为 Ubuntu 22.04 x86_64、ROS 2 Humble、USB 3.0 和 Mx6000 TornadoD2。请先安装 ROS 2 Humble，使用系统 Python 3 和 Bash。下面的命令从 **Orbbec-D2 仓库根目录**开始。已经构建过的用户可直接跳到[日常启动](#日常启动)。
 
-安装 ROS 2 Humble 后，在工作空间根目录运行以下命令。使用系统 Python 3 和支持 C++17 的编译器。
+### 1. 检查环境和设备
 
 ```bash
+cd orbbec_d2_ws
 source /opt/ros/humble/setup.bash
-sudo apt install git build-essential cmake python3-colcon-common-extensions \
+sudo apt install build-essential cmake unzip usbutils python3-colcon-common-extensions \
   python3-numpy python3-opencv libusb-1.0-0 libudev1 \
   ros-humble-ament-cmake ros-humble-rclcpp ros-humble-rclpy \
   ros-humble-rcl-interfaces ros-humble-sensor-msgs ros-humble-ros2launch
-lsusb -d 2bc5:060d
+lsusb -d 2bc5:
 ```
 
-### 2. 准备 D2 运行库
+输出应包含深度接口 `2bc5:060d`，设备名称可能显示为 Astra。如果只看到彩色接口 `2bc5:0505`，请先检查连接。
 
-**Git 仓库不含厂商驱动及本地生成的运行库。** 已有兼容的 D2 x64 运行目录时，将其中的 `include/` 和 `lib/` 放到 `vendor/d2/` 下，确认 `vendor/d2/include/d2sdk.h` 和 `vendor/d2/lib/libd2sdk.so` 存在，然后跳到第 3 步。
+### 2. 准备 OpenNI2
 
-首次构建请自行取得并解压 Orbbec 的 **OpenNI SDK ROS2 v1.0.2**。本项目验证的压缩包为 `OpenNI_SDK_ROS2_v1.0.2_20220809_b32e47_linux.tar.zip`，内层为 `.tar.gz`。使用其中 OpenNI **2.3.0.85** 的 x64 库和配套头文件。将下方 `ASTRA` 改为解压后的实际目录。
+**仓库不含厂商二进制文件。** 请自行取得 Orbbec 的 **OpenNI SDK ROS2 v1.0.2**。这里需要其中的 OpenNI **2.3.0.85 x64**。如果已有完整的 D2 运行目录，可将其 `include/` 和 `lib/` 放入 `vendor/d2/`，直接跳到第 4 步。
+
+以下示例假定 ZIP 位于 `~/Downloads/`。测试所用文件的 SHA-256 为 `7e317216c2277b5dedfbdecea9a3cbc79768a6d28995a42c24f0e141967b6edb`，可用来比对版本。
 
 ```bash
-ASTRA=/path/to/ros2_astra_camera/astra_camera
-ls "$ASTRA/include/openni2/OniCAPI.h" "$ASTRA/openni2_redist/x64/libOpenNI2.so"
+SDK_ZIP="$HOME/Downloads/OpenNI_SDK_ROS2_v1.0.2_20220809_b32e47_linux.tar.zip"
+sha256sum "$SDK_ZIP"
+```
 
+在同一终端解压 ZIP 中的 tar.gz。若已解压，可跳过前两行，直接把 `ASTRA` 指向已有的 `astra_camera` 目录。
+
+```bash
+mkdir -p build/openni-ros2
+unzip -p "$SDK_ZIP" '*.tar.gz' | tar -xzf - -C build/openni-ros2
+ASTRA="$PWD/build/openni-ros2/ros2_astra_camera/astra_camera"
+ls "$ASTRA/include/openni2/OniCAPI.h" "$ASTRA/openni2_redist/x64/libOpenNI2.so"
+```
+
+### 3. 构建 D2 适配库
+
+首次执行时，目标目录 `vendor/d2` 必须尚未创建。[打包器](../sdk/package.py)校验原库哈希，在独立副本中把枚举表的旧 PID `0300` 替换为 D2 的 `060d`，保留原始 SDK 和系统库。
+
+```bash
 python3 ../sdk/package.py --astra-x64 "$ASTRA" --output vendor/d2
 cmake -S ../sdk -B build/d2-sdk \
   -DD2_PACKAGE="$PWD/vendor/d2" -DCMAKE_BUILD_TYPE=Release
 cmake --build build/d2-sdk --target d2sdk -j2
 ```
 
-工作空间直接使用[仓库内的 SDK 源码](../sdk/README.md)。打包器核验原库的 SHA-256，在独立副本中把枚举表的旧 PID `0300` 替换成 D2 的 `060d`。原始 SDK、系统库和相机固件均保持不变。输出目录必须尚未创建。若版本不匹配，请使用对应的原包。
-
-### 3. 编译并运行
+### 4. 编译 ROS 2 包
 
 ```bash
 ./build.sh
-./start.sh
 ```
 
-修改 ROS 包源码后重新执行 `./build.sh` 即可。安装后的节点自带独立的库搜索路径，无需加载其他相机工作空间。
+修改 ROS 2 包源码后，重新执行这一步并重启节点。若只改了 [D2 适配库](../sdk/README.md)的 C++ 源码，先重新执行上一步的 `cmake --build` 命令，再运行 `./build.sh`。
 
-## ROS 2 接口
+## 日常启动
 
-所有图像均使用 `sensor_msgs/msg/Image` 和 SensorDataQoS。RViz 的 Reliability 请选择 **Best Effort**。
+以下命令在 `orbbec_d2_ws/` 中执行，任选一条。也可从仓库根目录运行 `./orbbec_d2_ws/start.sh`。
 
-| 话题 | 编码 | 内容与启用条件 |
+```bash
+# 桌面默认显示深度预览，无图形会话时只发布深度话题
+./start.sh
+
+# 无窗口，同时发布深度和红外
+./start.sh enable_ir:=true preview:=false
+
+# 同时发布深度和红外，并显示深度预览
+./start.sh enable_ir:=true preview:=true
+```
+
+窗口中近处偏红，远处偏蓝，黑色表示无回波，灰色表示超出标称量程。中心白框显示 21 × 21 像素中落在 300–1300 毫米范围内的读数中位数。使用脚本启动预览后，按 **Q**、**Esc** 或关闭窗口会同时停止相机节点。无窗口时按 **Ctrl+C** 停止。
+
+## 双流自检
+
+在两个终端中分别进入 `orbbec_d2_ws/`。如果只希望本机接收图像，请在两个终端中都先执行 `export ROS_LOCALHOST_ONLY=1`。
+
+**终端一** 启动深度和红外，保持运行。
+
+```bash
+./start.sh enable_ir:=true preview:=false
+```
+
+**终端二** 检查每路 120 帧，要求接收帧率至少为 25 Hz。
+
+```bash
+source /opt/ros/humble/setup.bash
+source install/local_setup.bash
+ros2 run orbbec_d2_camera d2_check --ir --frames 120 --min-fps 25
+```
+
+2026-12-12 在合并后的工作空间实测得到以下输出。非零比例随拍摄场景变化，不能用于判定测距精度。
+
+```text
+PASS /d2/depth/image_raw frames=120/120 fps=30.07 nonzero=72.89% bad_stamp=0 bad_layout=0
+PASS /d2/ir/image_raw frames=120/120 fps=30.07 nonzero=68.55% bad_stamp=0 bad_layout=0
+```
+
+不带参数的 `d2_check` 只检查 60 帧深度图，默认超时 12 秒，不设最低帧率。仅当驱动启用了红外时才加 `--ir`。要检查伪彩图，在终端一启用 `preview:=true`，并在终端二的命令末尾加 `--color`。
+
+## 话题与参数
+
+所有图像均为 640 × 400 的 `sensor_msgs/msg/Image`，采用 SensorDataQoS。RViz 订阅时将 Reliability 设为 **Best Effort**。
+
+| 话题 | 编码 | 内容与发布条件 |
 | --- | --- | --- |
 | `/d2/depth/image_raw` | `16UC1` | 默认发布，小端毫米深度，0 为无效值 |
-| `/d2/ir/image_raw` | `mono16` | 启用 `enable_ir:=true` 后发布红外强度 |
-| `/d2/depth/image_color` | `bgr8` | 运行预览节点且有订阅者时发布无标注的深度伪彩图 |
+| `/d2/ir/image_raw` | `mono16` | `enable_ir:=true` 时发布红外强度 |
+| `/d2/depth/image_color` | `bgr8` | 预览节点运行且有订阅者时发布无标注的深度伪彩图 |
 
-使用 ROS 2 原生命令时，先在每个终端加载环境。直接调用 launch 默认关闭预览和红外。
-
-```bash
-source /opt/ros/humble/setup.bash
-source install/local_setup.bash
-ros2 launch orbbec_d2_camera d2.launch.py preview:=true enable_ir:=true
-```
-
-相机运行时，在工作空间根目录另开终端自检。默认检查 60 帧深度图的格式、接收帧率、非零比例和时间戳。已启用红外或预览时，可分别追加 `--ir` 或 `--color`。
+`start.sh` 会自动加载环境。直接使用下面的 launch 命令时，`preview` 和 `enable_ir` 的默认值均为 `false`。
 
 ```bash
 source /opt/ros/humble/setup.bash
 source install/local_setup.bash
-ros2 run orbbec_d2_camera d2_check
+ros2 launch orbbec_d2_camera d2.launch.py preview:=true enable_ir:=false
 ```
 
-仅运行驱动时，可在加载环境后用 `ros2 run orbbec_d2_camera d2_viewer` 单独打开预览。仅限本机通信时，在各终端启动节点前设置 `export ROS_LOCALHOST_ONLY=1`。
+相机节点已运行时，可在加载环境的桌面终端用 `ros2 run orbbec_d2_camera d2_viewer` 单独打开预览，无需再启动驱动。
 
-## 使用限制与排查
+深度和伪彩图的默认坐标系为 `d2_depth_optical_frame`，红外为 `d2_ir_optical_frame`。ROS 时间戳取主机收到帧的时间。原始深度保留超量程读数。未验证深度与红外配准、曝光同步或全量程测距精度，当前不发布 `CameraInfo`、TF 或点云。
 
-- 检测不到相机时，确认 `lsusb -d 2bc5:060d` 有输出，当前用户可读写对应的 USB 节点，并关闭其他占用设备的程序。拔插后重新启动节点。
-- 出现 USB 线程优先级警告时，可运行 `d2_check` 检查实际接收帧率。画面全黑或全灰时，先将纸箱正对镜头放在约 50 厘米处测试。
-- 原始图像保留超量程读数。非零值和量程内读数都可能包含误匹配。伪彩预览不含 RGB 画面。
-- 时间戳取主机收到帧时的 ROS 时钟。未验证测距精度、彩深配准、深度与红外的几何对应或曝光同步，当前不发布 `CameraInfo`、TF 或点云。
+## 故障排查
 
-## 来源与许可
+| 现象 | 检查方法 |
+| --- | --- |
+| `Missing ... libd2sdk.so` | 确认已完成第 3 步，并在工作空间中检查 `vendor/d2/lib/libd2sdk.so` |
+| `upstream file mismatch` | 核对 ZIP 版本和 `ASTRA` 路径。打包器只接受哈希匹配的原库 |
+| 相机打不开 | 检查 USB ID 和设备节点读写权限，关闭其他取流程序。重新插拔后重启驱动 |
+| 预览全黑或全灰 | 将书或纸箱放在镜头正前方约 50 厘米处，观察中心读数 |
+| 话题存在但收不到图 | 确认两端 ROS 域与网络设置一致，订阅端使用 Best Effort。伪彩话题还需要运行预览节点 |
+| USB 线程优先级警告 | 用 `d2_check` 检查接收帧率、格式和时间戳。上面的双流实测出现过此警告，两路均通过检查 |
 
-ROS 包和适配代码采用 [MIT 许可](../LICENSE)。Orbbec 的 SDK、驱动及其副本遵循各自的原始许可，详见[第三方说明](../THIRD_PARTY_NOTICES.md)。
+[返回仓库首页](../README.md) · [SDK 使用说明](../sdk/README.md) · [MIT 许可](../LICENSE) · [第三方说明](../THIRD_PARTY_NOTICES.md)
