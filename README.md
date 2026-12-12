@@ -1,7 +1,7 @@
 # Orbbec D2 · 资料、OpenNI2 适配与应用实验
 
 模块购于tb，28包邮
-让闲置的奥比中光／蚂里奥 **D2 单目结构光相机**重新用于深度测距、红外取流和本地应用开发。本仓库整理了 Windows x64、Linux ARM64 / RDK X5 的排查结果、自研适配源码、测试和资料索引。
+让闲置的奥比中光／蚂里奥 **D2 单目结构光相机**重新用于深度测距、红外取流和本地应用开发。本仓库包含 Windows x64、Linux ARM64 / RDK X5、Linux x86_64 的适配源码、测试及 [ROS 2 Humble 工作空间](orbbec_d2_ws/README.md)。
 
 **这是社区研究项目，与奥比中光无隶属关系。D2 ≠ D2 Pro；OpenNI2 ≠ Orbbec SDK v2。** 样机是 MX6000 / Mx6000 TornadoD2、固件 5.8.23、深度 USB `2bc5:060d`、彩色 UVC `2bc5:0505`。其他硬件版本须重新验证。
 
@@ -15,12 +15,13 @@
 |---|---|---|
 | Windows 深度测距、IR 预览 | 样机已实测；精确哈希限定的进程内枚举修复 | [Windows 指南](docs/windows.md) |
 | Linux ARM64 深度＋IR | 标准双流约 30 fps；自研 C ABI / Python 示例 | [SDK 构建与使用](sdk/README.md) |
+| Linux x86_64 / ROS 2 Humble | Ubuntu 22.04 实测深度和红外 640×400，约 30 Hz，支持伪彩预览 | [安装、话题与自检](orbbec_d2_ws/README.md) |
 | USB3 高清深度或高清 IR | 样机单流约 30.16 fps；实验模式 | [性能与限制](docs/performance.md) |
 | RGB 彩色取流 | Linux UVC 实测可用；帧率受曝光、格式和场景影响 | [X5 应用参考](integrations/x5-ui/README.md) |
 | RGB 人脸＋PIN 应用解锁 | 已在 X5 实际解锁；只用彩色摄像头 | [集成源码](integrations/x5-ui/) |
 | 深度＋IR 防伪 | **实验，未完成几何／时序／真人连续验收，不用于正式解锁** | [实验说明](experiments/ir-face/README.md) |
 | Windows Hello | 能经系统相机服务读取 IR；**尚不能 Hello 登录** | [研究边界](docs/windows-hello.md) |
-| Orbbec SDK v2 / ROS 2 | 未桥接 SDK v2；没有本仓库已验证的 D2 ROS 2 驱动 | [路线比较](docs/sdk-and-ros.md) |
+| Orbbec SDK v2 | 未桥接 SDK v2，仓库内的 ROS 2 节点使用 OpenNI2 | [路线比较](docs/sdk-and-ros.md) |
 
 深度/IR 是原始数据能力，不等于附送活体算法、支付认证或 Windows Hello 驱动。RGB 人脸识别可能被照片和视频冒用；**始终保留 PIN**。这里的锁屏是应用锁，不是操作系统登录或经过认证的身份安全产品。
 
@@ -50,10 +51,20 @@
 ## 从哪里开始
 
 1. **只要彩色画面**：先使用 UVC / OpenCV，按 VID:PID 确认设备，避免写死 `/dev/video0`。
-2. **需要深度／IR**：从[官方 OpenNI 发布页](https://github.com/orbbec/OpenNI_SDK/releases/tag/v2.3.0.86-beat6)下载匹配包；先读 [下载、许可与哈希](docs/downloads.md)。
+2. **需要深度／IR**，先按系统架构选择[匹配的 OpenNI 包](docs/downloads.md)。Linux x86_64 使用 OpenNI 2.3.0.85，ARM64 和 Windows 使用 2.3.0.86 beta6。
 3. **Windows**：依 [Windows 指南](docs/windows.md)运行 `probe_depth.py --d2 --frames 90`；预览不会保存照片，测量统计会写入新结果目录。
 4. **Linux ARM64 / X5**：以官方原包生成独立 D2 运行目录，再构建 `sdk/`；默认先跑标准双流，不要并开两路高清。
 5. **人脸识别**：先读 [RGB＋PIN 集成说明](integrations/x5-ui/README.md)。本仓库提供原工程组件与最小接线示例，不是一键覆盖整机 UI 的安装包。
+
+### Linux x86_64 · ROS 2 Humble
+
+首次使用请先按[工作空间说明](orbbec_d2_ws/README.md)准备厂商运行库并构建。之后可以从仓库根目录启动预览，按 Q 或 Esc 退出。
+
+```bash
+./orbbec_d2_ws/start.sh
+```
+
+默认发布 `/d2/depth/image_raw`，编码为 `16UC1`，单位为毫米。追加 `enable_ir:=true` 可同时发布红外，追加 `preview:=false` 可在无窗口模式下运行。
 
 ### Linux ARM64 最小示例
 
@@ -75,7 +86,8 @@ ARM64 归档可能缺通用平台头；需从同版本官方包补齐，详见 S
 
 | 目录 | 内容 |
 |---|---|
-| [sdk/](sdk/) | v0.2.0 ARM64 原生适配源码、C ABI、打包器、CTest、Python 示例 |
+| [sdk/](sdk/) | Linux ARM64 和 x86_64 适配源码、C ABI、打包器、CTest、Python 示例 |
+| [orbbec_d2_ws/](orbbec_d2_ws/) | ROS 2 Humble 工作空间、深度与红外发布节点、预览和自检 |
 | [windows/](windows/) | Win64 枚举／测距、MF COM 红外源、消费者测试和 UMDF 草案 |
 | [linux/](linux/) | 早期进程内补丁加载器，保留排查参考 |
 | [integrations/x5-ui/](integrations/x5-ui/) | 已验收 RGB 人脸、PIN、实时预览及防伪几何组件、合成测试 |

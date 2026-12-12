@@ -6,9 +6,10 @@
 
 ## 快速启动
 
-在工作空间根目录执行。首次克隆请先完成下方的[安装与构建](#安装与构建)。
+从 Orbbec-D2 仓库根目录进入工作空间。首次克隆请先完成下方的[安装与构建](#安装与构建)。后续命令均在 `orbbec_d2_ws/` 中执行。
 
 ```bash
+cd orbbec_d2_ws
 ./start.sh
 ```
 
@@ -49,16 +50,13 @@ lsusb -d 2bc5:060d
 ASTRA=/path/to/ros2_astra_camera/astra_camera
 ls "$ASTRA/include/openni2/OniCAPI.h" "$ASTRA/openni2_redist/x64/libOpenNI2.so"
 
-git clone https://github.com/NorthQian/Orbbec-D2.git vendor/Orbbec-D2
-git -C vendor/Orbbec-D2 checkout --detach af243bea7f2b192d14e82a110619eccf501d1179
-git -C vendor/Orbbec-D2 apply "$PWD/tools/openni-x64.patch"
-python3 vendor/Orbbec-D2/sdk/package.py --astra-x64 "$ASTRA" --output vendor/d2
-cmake -S vendor/Orbbec-D2/sdk -B build/d2-sdk \
+python3 ../sdk/package.py --astra-x64 "$ASTRA" --output vendor/d2
+cmake -S ../sdk -B build/d2-sdk \
   -DD2_PACKAGE="$PWD/vendor/d2" -DCMAKE_BUILD_TYPE=Release
 cmake --build build/d2-sdk --target d2sdk -j2
 ```
 
-[源码补丁](tools/openni-x64.patch)为指定版本的适配器添加 x86_64 支持。打包器核验原库的 SHA-256，在独立副本中把枚举表的旧 PID `0300` 替换成 D2 的 `060d`。原始 SDK、系统库和相机固件均保持不变。输出目录必须尚未创建。若版本不匹配，请使用对应的原包。
+工作空间直接使用[仓库内的 SDK 源码](../sdk/README.md)。打包器核验原库的 SHA-256，在独立副本中把枚举表的旧 PID `0300` 替换成 D2 的 `060d`。原始 SDK、系统库和相机固件均保持不变。输出目录必须尚未创建。若版本不匹配，请使用对应的原包。
 
 ### 3. 编译并运行
 
@@ -106,4 +104,4 @@ ros2 run orbbec_d2_camera d2_check
 
 ## 来源与许可
 
-ROS 包和适配代码采用 [MIT 许可](LICENSE)，保留 [Orbbec-D2 上游项目](https://github.com/NorthQian/Orbbec-D2/tree/af243bea7f2b192d14e82a110619eccf501d1179) 的版权声明。Orbbec 的 SDK、驱动及其副本遵循各自的原始许可。
+ROS 包和适配代码采用 [MIT 许可](../LICENSE)。Orbbec 的 SDK、驱动及其副本遵循各自的原始许可，详见[第三方说明](../THIRD_PARTY_NOTICES.md)。
