@@ -1,6 +1,6 @@
 # Orbbec D2 · ROS 2 Humble 工作空间
 
-`orbbec_d2_camera` 通过 OpenNI2 读取 D2 的深度和红外数据。C++ 节点 `d2_node` 独占相机，Python 节点 `d2_viewer` 和 `d2_check` 通过 ROS 2 订阅图像。预览与自检都不保存图像。
+`orbbec_d2_camera` 通过 OpenNI2 读取 D2 的深度和红外数据。C++ 节点 `d2_node` 读取深度和红外，`d2_rgb` 通过 V4L2 读取独立的 UVC 彩色接口，Python 节点 `d2_viewer` 和 `d2_check` 通过 ROS 2 订阅图像。预览与自检都不保存图像。
 
 [安装与构建](#安装与构建) · [日常启动](#日常启动) · [双流自检](#双流自检) · [话题与参数](#话题与参数) · [故障排查](#故障排查)
 
@@ -72,11 +72,28 @@ cmake --build build/d2-sdk --target d2sdk -j2
 # 无窗口，同时发布深度和红外
 ./start.sh enable_ir:=true preview:=false
 
+# 并排预览深度伪彩和真实彩色，同时发布红外
+./start.sh enable_rgb:=true enable_ir:=true preview:=true
+
 # 同时发布深度和红外，并显示深度预览
 ./start.sh enable_ir:=true preview:=true
 ```
 
 窗口中近处偏红，远处偏蓝，黑色表示无回波，灰色表示超出标称量程。中心白框显示 21 × 21 像素中落在 300–1300 毫米范围内的读数中位数。使用脚本启动预览后，按 **Q**、**Esc** 或关闭窗口会同时停止相机节点。无窗口时按 **Ctrl+C** 停止。
+
+### RViz2 预览
+
+桌面环境中安装 `ros-humble-rviz2` 后，在工作空间目录执行以下命令之一。
+
+```bash
+# 同时启动相机和 RViz2，关闭 RViz2 时停止本次启动的相机节点
+./rviz.sh
+
+# 相机已运行时，仅打开 RViz2
+./rviz.sh --viewer-only
+```
+
+[预设布局](src/orbbec_d2_camera/config/d2.rviz)使用 Best Effort 订阅 RGB、深度和红外，三幅画面从左到右排列。深度图按 300–1300 毫米映射为灰度，红外自动调整亮度范围。仅打开 RViz2 时，已有驱动需启用 `enable_rgb:=true enable_ir:=true` 才能看到全部画面。关闭独立窗口不会停止已有驱动。
 
 ## 双流自检
 
@@ -96,26 +113,31 @@ source install/local_setup.bash
 ros2 run orbbec_d2_camera d2_check --ir --frames 120 --min-fps 25
 ```
 
-2026-12-12 在合并后的工作空间实测得到以下输出。非零比例随拍摄场景变化，不能用于判定测距精度。
+2026-12-12 在原始方向下实测得到以下输出。非零比例随拍摄场景变化，不能用于判定测距精度。
 
 ```text
 PASS /d2/depth/image_raw frames=120/120 fps=30.07 nonzero=72.89% bad_stamp=0 bad_layout=0
 PASS /d2/ir/image_raw frames=120/120 fps=30.07 nonzero=68.55% bad_stamp=0 bad_layout=0
 ```
 
-不带参数的 `d2_check` 只检查 60 帧深度图，默认超时 12 秒，不设最低帧率。仅当驱动启用了红外时才加 `--ir`。要检查伪彩图，在终端一启用 `preview:=true`，并在终端二的命令末尾加 `--color`。
+不带参数的 `d2_check` 只检查 60 帧深度图，默认超时 12 秒，不设最低帧率。检查真实彩色图时需启用 `enable_rgb:=true`，并在自检命令中加 `--rgb`。仅当驱动启用了红外时才加 `--ir`。要检查伪彩图，在终端一启用 `preview:=true`，并在终端二的命令末尾加 `--color`。
 
 ## 话题与参数
 
-所有图像均为 640 × 400 的 `sensor_msgs/msg/Image`，采用 SensorDataQoS。RViz 订阅时将 Reliability 设为 **Best Effort**。
+默认将三路画面顺时针旋转 90°，再对深度和红外做上下翻转，使其朝向与 RGB 一致。伪彩图沿用修正后的深度图。深度、红外和伪彩图为 400 × 640，RGB 为 480 × 640。ROS 2 驱动将深度和红外的原始像素 `(x, y)` 映射到 `(399 - y, 639 - x)`，保留原始 16 位读数。方向一致仍不代表像素已配准。
+
+启动时追加 `rotate_cw:=false` 可同时关闭旋转和翻转，恢复 SDK 和 UVC 原方向（深度、红外和伪彩为 640 × 400，RGB 为 640 × 480）。此时自检加 `--no-rotate`，单独启动预览时加 `--ros-args -p rotate_cw:=false`。
+
+各路均使用 `sensor_msgs/msg/Image`，采用 SensorDataQoS。RViz 订阅时将 Reliability 设为 **Best Effort**。
 
 | 话题 | 编码 | 内容与发布条件 |
 | --- | --- | --- |
 | `/d2/depth/image_raw` | `16UC1` | 默认发布，小端毫米深度，0 为无效值 |
+| `/d2/color/image_raw` | `rgb8` | `enable_rgb:=true` 时发布真实彩色图像（默认 480 × 640） |
 | `/d2/ir/image_raw` | `mono16` | `enable_ir:=true` 时发布红外强度 |
 | `/d2/depth/image_color` | `bgr8` | 预览节点运行且有订阅者时发布无标注的深度伪彩图 |
 
-`start.sh` 会自动加载环境。直接使用下面的 launch 命令时，`preview` 和 `enable_ir` 的默认值均为 `false`。
+`start.sh` 会自动加载环境。直接使用下面的 launch 命令时，`preview`、`enable_rgb` 和 `enable_ir` 的默认值均为 `false`。
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -124,6 +146,8 @@ ros2 launch orbbec_d2_camera d2.launch.py preview:=true enable_ir:=false
 ```
 
 相机节点已运行时，可在加载环境的桌面终端用 `ros2 run orbbec_d2_camera d2_viewer` 单独打开预览，无需再启动驱动。
+
+彩色节点自动查找唯一的 `2bc5:0505` 视频设备，优先使用 MJPEG 采集。三路同时运行建议使用 USB 3.0。RGB 坐标系为 `d2_color_optical_frame`，与深度图未做配准或硬件同步，不能直接按相同像素坐标取深度。
 
 深度和伪彩图的默认坐标系为 `d2_depth_optical_frame`，红外为 `d2_ir_optical_frame`。ROS 时间戳取主机收到帧的时间。原始深度保留超量程读数。未验证深度与红外配准、曝光同步或全量程测距精度，当前不发布 `CameraInfo`、TF 或点云。
 

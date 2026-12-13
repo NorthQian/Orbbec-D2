@@ -6,7 +6,7 @@
 
 **实机结果**
 
-在 Ubuntu 22.04 x86_64、ROS 2 Humble、USB 3.0 环境下，深度和红外同时输出 **640 × 400** 图像。订阅端各收到 **120 帧**，两路均为 **30.07 Hz**，图像格式正确，时间戳逐帧递增。[复现这次测试](orbbec_d2_ws/README.md#双流自检)
+在 Ubuntu 22.04 x86_64、ROS 2 Humble、USB 3.0 环境下，在原始方向（`rotate_cw:=false`）下，深度和红外同时输出 **640 × 400** 图像。订阅端各收到 **120 帧**，两路均为 **30.07 Hz**，图像格式正确，时间戳逐帧递增。[复现这次测试](orbbec_d2_ws/README.md#双流自检)
 
 > 适配对象为 **Mx6000 TornadoD2**，深度接口 `2bc5:060d`，彩色接口 `2bc5:0505`。D2 Pro 和其他硬件版本需要单独验证。仓库不附带厂商 SDK 或编译好的驱动。
 
@@ -14,7 +14,7 @@
 
 | 想做什么 | 已验证的环境 | 从这里开始 |
 | --- | --- | --- |
-| 通过 ROS 2 发布深度和红外，打开伪彩预览 | Ubuntu 22.04 x86_64，Humble | [ROS 2 工作空间](orbbec_d2_ws/README.md) |
+| 通过 ROS 2 发布深度、红外和 RGB，打开实时预览 | Ubuntu 22.04 x86_64，Humble | [ROS 2 工作空间](orbbec_d2_ws/README.md) |
 | 用 Python 预览深度图，或用 C / C++ 取流 | Linux x86_64，OpenNI 2.3.0.85 | [独立 SDK 快速启动](sdk/README.md#linux-x86_64-快速启动) |
 | 在 RDK X5 上同时采集深度和红外 | Linux ARM64，OpenNI 2.3.0.86 beta6 | [ARM64 构建](sdk/README.md#linux-arm64-构建) |
 | 在 Windows 上测距或预览红外 | Windows x64，OpenNI 2.3.0.86 beta6 | [驱动安装与探针](docs/windows.md) |
@@ -37,26 +37,35 @@ lsusb -d 2bc5:060d
 构建完成后，在仓库根目录任选一条命令。每次只启动一个相机驱动。
 
 ```bash
+# RViz2 并排显示 RGB、深度和红外
+./orbbec_d2_ws/rviz.sh
+
 # 桌面预览深度图
 ./orbbec_d2_ws/start.sh
 
 # 同时发布深度与红外，适合 SSH 或无显示器的主机
 ./orbbec_d2_ws/start.sh enable_ir:=true preview:=false
+
+# 并排预览深度伪彩和真实彩色，同时发布红外
+./orbbec_d2_ws/start.sh enable_rgb:=true enable_ir:=true preview:=true
 ```
 
-把书或纸箱放在镜头前约 50 厘米，观察白框内的距离。**近处偏红，远处偏蓝**。黑色表示无回波，灰色表示读数超出 300–1300 毫米的标称量程。按 **Q**、**Esc** 或 **Ctrl+C** 退出。
+使用 `start.sh` 的 OpenCV 预览时，把书或纸箱放在镜头前约 50 厘米，观察白框内的距离。**近处偏红，远处偏蓝**。黑色表示无回波，灰色表示读数超出 300–1300 毫米的标称量程。按 **Q**、**Esc** 或 **Ctrl+C** 退出。
 
 ### 订阅图像
 
-三路话题均使用 `sensor_msgs/msg/Image`。在 RViz 中添加 Image 显示项时，将 Reliability 设为 **Best Effort**。
+ROS 2 默认将画面顺时针旋转 90°，并上下翻转旋转后的深度和红外图，使其朝向与 RGB 一致。深度、红外和伪彩为 400 × 640，RGB 为 480 × 640。启动时追加 `rotate_cw:=false` 可恢复原方向。
+
+四路话题均使用 `sensor_msgs/msg/Image`。在 RViz 中添加 Image 显示项时，将 Reliability 设为 **Best Effort**。
 
 | 话题 | 编码 | 含义 |
 | --- | --- | --- |
 | `/d2/depth/image_raw` | `16UC1` | 默认发布，单位为毫米，0 表示无效值 |
+| `/d2/color/image_raw` | `rgb8` | `enable_rgb:=true` 时发布真实彩色图像（默认 480 × 640） |
 | `/d2/ir/image_raw` | `mono16` | 启用 `enable_ir:=true` 后发布红外强度 |
 | `/d2/depth/image_color` | `bgr8` | 预览节点按需生成的深度伪彩图，RGB 彩色相机走独立 UVC 接口 |
 
-驱动运行时，在仓库根目录另开终端检查深度话题。启用红外后，可在最后一行追加 `--ir`。
+驱动运行时，在仓库根目录另开终端检查深度话题。启用红外或 RGB 后，可分别追加 `--ir` 或 `--rgb`。
 
 ```bash
 source /opt/ros/humble/setup.bash
@@ -70,9 +79,9 @@ ros2 run orbbec_d2_camera d2_check
 
 D2 的深度和彩色接口分别枚举。看到 `/dev/video0` 只能证明系统发现了视频设备。用 `lsusb -d 2bc5:060d` 检查深度接口，确认当前用户可读写对应的 USB 节点，并关闭其他占用相机的程序。
 
-**为什么官方写 400 × 640，收到的却是 640 × 400？**
+**为什么 SDK 和 ROS 2 默认输出的宽高相反？**
 
-适配器向 OpenNI 请求 400 × 640 的标准深度流，驱动旋转后输出 640 × 400。适配器将被驱动覆盖的前 8 个深度样本置零。使用实际输出尺寸和步长读取图像，标定参数也需要按输出方向核验。[帧格式说明](docs/reverse-engineering/driver_findings.md)
+适配器向 OpenNI 请求 400 × 640 的标准深度流，驱动旋转后输出 640 × 400。ROS 2 节点默认再顺时针旋转 90° 后发布，尺寸为 400 × 640。适配器将被驱动覆盖的前 8 个深度样本置零。使用实际输出尺寸和步长读取图像，标定参数也需要按输出方向核验。[帧格式说明](docs/reverse-engineering/driver_findings.md)
 
 **如何判断距离是否可信？**
 

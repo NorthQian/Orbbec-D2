@@ -1,0 +1,57 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Property Tree Widget:
+      Splitter Ratio: 0.5
+Visualization Manager:
+  Class: ""
+  Enabled: true
+  Name: root
+  Global Options:
+    Fixed Frame: d2_depth_optical_frame
+    Background Color: 32; 34; 38
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Image
+      Name: RGB
+      Enabled: true
+      Topic:
+        Value: /d2/color/image_raw
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 2
+    - Class: rviz_default_plugins/Image
+      Name: Depth
+      Enabled: true
+      Normalize Range: false
+      Min Value: 300
+      Max Value: 1300
+      Topic:
+        Value: /d2/depth/image_raw
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 2
+    - Class: rviz_default_plugins/Image
+      Name: IR
+      Enabled: true
+      Normalize Range: true
+      Topic:
+        Value: /d2/ir/image_raw
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 2
+  Tools:
+    - Class: rviz_default_plugins/Interact
+  Value: true
+Window Geometry:
+  Width: 1350
+  Height: 710
+  X: 10
+  Y: 20
+  Hide Left Dock: false
+  Hide Right Dock: false
+  # Qt dock layout: Displays | RGB | Depth | IR
+  QMainWindow State: 000000ff00000000fd0000000200000000000000e6000002b5fc0200000001fb000000100044006900730070006c0061007900730100000011000002b50000001700ffffff000000010000098c000002b5fc0200000001fc00000011000002b50000001700fffffffc0100000003fb000000060052004700420100000132000003900000003e00fffffffb0000000a0044006500700074006801000004c8000002f80000003e00fffffffb000000040049005201000007c6000002f80000003e00ffffff00000040000002b500000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000

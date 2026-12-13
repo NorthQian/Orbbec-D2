@@ -1,0 +1,83 @@
+#!/usr/bin/python3
+"""Publish the D2's independent UVC color stream."""
+from pathlib import Path
+import signal
+
+import cv2
+import rclpy
+from rclpy.qos import qos_profile_sensor_data
+from rclpy.signals import SignalHandlerOptions
+from sensor_msgs.msg import Image
+
+
+def find_camera():
+    matches = []
+    for video in Path('/sys/class/video4linux').glob('video*'):
+        if (video / 'index').read_text().strip() != '0':
+            continue
+        for parent in video.resolve().parents:
+            if (parent / 'idVendor').exists():
+                if ((parent / 'idVendor').read_text().strip() == '2bc5' and
+                        (parent / 'idProduct').read_text().strip() == '0505'):
+                    matches.append('/dev/' + video.name)
+                break
+    if len(matches) != 1:
+        raise RuntimeError(f'Expected one D2 color device 2bc5:0505, found {len(matches)}')
+    return matches[0]
+
+
+def main():
+    cv2.setNumThreads(1)
+    stop = False
+
+    def request_stop(*_):
+        nonlocal stop
+        stop = True
+
+    signal.signal(signal.SIGINT, request_stop)
+    signal.signal(signal.SIGTERM, request_stop)
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    node = rclpy.create_node('d2_rgb', namespace='/d2')
+    camera = None
+    try:
+        rotate = node.declare_parameter('rotate_cw', True).value
+        width, height = (480, 640) if rotate else (640, 480)
+        path = find_camera()
+        camera = cv2.VideoCapture(path, cv2.CAP_V4L2)
+        if not camera.isOpened():
+            raise RuntimeError(f'Cannot open {path}. Check permissions and other camera users.')
+        # Reduce USB bandwidth when sharing the bus with depth and IR.
+        camera.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
+        camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        camera.set(cv2.CAP_PROP_FPS, 30)
+        publisher = node.create_publisher(Image, 'color/image_raw', qos_profile_sensor_data)
+        node.get_logger().info(f'{path} -> {publisher.topic_name} ({width}x{height} rgb8)')
+        while not stop and rclpy.ok():
+            ok, bgr = camera.read()
+            if stop:
+                break
+            stamp = node.get_clock().now().to_msg()
+            if not ok or bgr.shape != (480, 640, 3) or bgr.dtype.name != 'uint8':
+                raise RuntimeError(f'Failed to read 640x480 color frame from {path}')
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            if rotate:
+                rgb = cv2.rotate(rgb, cv2.ROTATE_90_CLOCKWISE)
+            msg = Image(width=width, height=height, encoding='rgb8', step=width * 3, data=rgb.tobytes())
+            msg.header.frame_id = 'd2_color_optical_frame'
+            msg.header.stamp = stamp
+            publisher.publish(msg)
+            rclpy.spin_once(node, timeout_sec=0)
+    except (RuntimeError, OSError, cv2.error) as exc:
+        node.get_logger().error(str(exc))
+        return 1
+    finally:
+        if camera is not None:
+            camera.release()
+        node.destroy_node()
+        rclpy.try_shutdown()
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

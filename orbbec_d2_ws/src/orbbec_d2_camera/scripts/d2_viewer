@@ -14,7 +14,6 @@ from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import Image
 
 WINDOW = "Orbbec D2 | Depth"
-W, H = 640, 400
 NEAR, FAR = 300, 1300
 WHITE = (240, 240, 240)
 
@@ -27,6 +26,7 @@ LUT[NEAR:FAR+1] = SCALE
 
 
 def center_label(depth):
+    H, W = depth.shape
     box = depth[H//2-10:H//2+11, W//2-10:W//2+11]
     valid = box[(box >= NEAR) & (box <= FAR)]
     if valid.size:
@@ -34,14 +34,19 @@ def center_label(depth):
     return "Out of range" if box.any() else "No return"
 
 
-def display(image, status):
-    canvas = cv2.copyMakeBorder(image, 0, 60, 0, 0, cv2.BORDER_CONSTANT, value=(25, 25, 25))
+def display(image, status, rgb_panel=None):
+    H, W = image.shape[:2]
+    canvas = cv2.copyMakeBorder(image, 0, 80, 0, 0, cv2.BORDER_CONSTANT, value=(25, 25, 25))
     cv2.rectangle(canvas, (W//2-10, H//2-10), (W//2+10, H//2+10), WHITE, 1)
     cv2.putText(canvas, status, (12, H+22), cv2.FONT_HERSHEY_SIMPLEX, 0.58, WHITE, 1, cv2.LINE_AA)
-    cv2.putText(canvas, "Q / Esc: exit", (510, H+22), cv2.FONT_HERSHEY_SIMPLEX, 0.5, WHITE, 1, cv2.LINE_AA)
+    cv2.putText(canvas, "Q / Esc: exit", (W-120, H+72), cv2.FONT_HERSHEY_SIMPLEX, 0.5, WHITE, 1, cv2.LINE_AA)
     canvas[H+35:H+48, 84:294] = SCALE[np.linspace(0, FAR - NEAR, 210, dtype=int)]
-    for x, text in ((12, "300 mm"), (302, "1300 mm"), (399, "Gray: out of range")):
+    for x, text in ((12, "300 mm"), (302, "1300 mm")):
         cv2.putText(canvas, text, (x, H+48), cv2.FONT_HERSHEY_SIMPLEX, 0.5, WHITE, 1, cv2.LINE_AA)
+    cv2.putText(canvas, "Gray: out of range", (12, H+72), cv2.FONT_HERSHEY_SIMPLEX,
+                0.5, WHITE, 1, cv2.LINE_AA)
+    if rgb_panel is not None:
+        canvas = np.hstack((canvas, rgb_panel))
     cv2.imshow(WINDOW, canvas)
 
 
@@ -58,34 +63,61 @@ def window_open():
 
 
 def view(node, stopping):
+    rotate = node.declare_parameter('rotate_cw', True).value
+    W, H = (400, 640) if rotate else (640, 400)
+    rgb_w, rgb_h = (480, 640) if rotate else (640, 480)
+    panel_w = round(H * rgb_w / rgb_h)
     publisher = node.create_publisher(Image, "depth/image_color", qos_profile_sensor_data)
     last_frame = None
+    rgb_panel = None
+    last_rgb = None
+
+    def receive_rgb(msg):
+        nonlocal last_rgb
+        if (msg.encoding, msg.width, msg.height, msg.step, len(msg.data)) != (
+                'rgb8', rgb_w, rgb_h, 3 * rgb_w, rgb_h * rgb_w * 3):
+            return
+        rgb = np.frombuffer(msg.data, np.uint8).reshape(rgb_h, rgb_w, 3)
+        if not rotate:
+            rgb = cv2.resize(rgb, (panel_w, H), interpolation=cv2.INTER_LINEAR)
+        cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR, dst=rgb_panel[:H])
+        last_rgb = time.monotonic()
+
+    if node.declare_parameter('enable_rgb', False).value:
+        rgb_panel = np.zeros((H+80, panel_w, 3), dtype=np.uint8)
+        cv2.putText(rgb_panel, f'RGB  {rgb_w} x {rgb_h}', (12, H+30), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6, WHITE, 1, cv2.LINE_AA)
+        node.create_subscription(Image, 'color/image_raw', receive_rgb, qos_profile_sensor_data)
 
     def receive(msg):
         nonlocal last_frame
         if ((msg.encoding, msg.width, msg.height, msg.is_bigendian) != ("16UC1", W, H, 0)
                 or msg.step < 2 * W or len(msg.data) != H * msg.step):
-            node.get_logger().warning("需要 640x400 小端 16UC1 深度图", throttle_duration_sec=5.0)
+            node.get_logger().warning(f"需要 {W}x{H} 小端 16UC1 深度图", throttle_duration_sec=5.0)
             return
         depth = np.ndarray((H, W), dtype="<u2", buffer=msg.data, strides=(msg.step, 2))
         image = np.take(LUT, depth, axis=0, mode="clip")
         if publisher.get_subscription_count():
             publisher.publish(Image(header=msg.header, width=W, height=H, encoding="bgr8",
                                     step=W * 3, data=image.tobytes()))
-        display(image, "Center 21x21: " + center_label(depth))
+        display(image, "Center 21x21: " + center_label(depth), rgb_panel)
         last_frame = time.monotonic()
 
     node.create_subscription(Image, "depth/image_raw", receive, qos_profile_sensor_data)
     blank = np.zeros((H, W, 3), dtype=np.uint8)
-    display(blank, "Waiting for depth/image_raw")
+    display(blank, "Waiting for depth/image_raw", rgb_panel)
     while not stopping() and rclpy.ok() and window_open():
         rclpy.spin_once(node, timeout_sec=0.025)
+        if last_rgb is not None and time.monotonic() - last_rgb > 1:
+            last_rgb = None
+            rgb_panel[:H] = 0
         if last_frame is not None and time.monotonic() - last_frame > 1:
             last_frame = None
-            display(blank, "Waiting for depth/image_raw")
+            display(blank, "Waiting for depth/image_raw", rgb_panel)
 
 
 def main():
+    cv2.setNumThreads(1)
     if not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
         print("未检测到图形会话，请在桌面终端运行 d2_viewer。", file=sys.stderr)
         return 2

@@ -2,7 +2,7 @@
 <package format="3">
   <name>orbbec_d2_camera</name>
   <version>0.1.0</version>
-  <description>Orbbec Tornado D2 depth and optional infrared images with a local ROS 2 viewer.</description>
+  <description>Orbbec Tornado D2 depth, RGB and infrared images with a local ROS 2 viewer.</description>
   <maintainer email="maintainer@localhost.localdomain">D2 workspace maintainer</maintainer>
   <license>MIT</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
@@ -15,6 +15,7 @@
   <exec_depend>ros2launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>launch</exec_depend>
+  <exec_depend>rviz2</exec_depend>
   <export>
     <build_type>ament_cmake</build_type>
   </export>

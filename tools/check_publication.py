@@ -31,7 +31,7 @@ def check():
             errors.append(str(rel) + ': private/vendor artifact')
         if file.stat().st_size > 5 * 1024 * 1024:
             errors.append(str(rel) + ': unexpected large file')
-        python_source = file.suffix == '.py' or file.name in {'d2_check', 'd2_viewer'}
+        python_source = file.suffix == '.py' or file.name in {'d2_check', 'd2_rgb', 'd2_viewer'}
         if not python_source and file.suffix not in {'.md', '.json', '.cpp', '.h', '.cmd', '.ps1', '.txt', '.qml'}:
             continue
         text = file.read_text(encoding='utf-8-sig')

@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -22,6 +23,7 @@ class D2Camera final : public rclcpp::Node {
     rcl_interfaces::msg::ParameterDescriptor startup;
     startup.read_only = true;
     const bool enable_ir = declare_parameter("enable_ir", false, startup);
+    rotate_cw_ = declare_parameter("rotate_cw", true, startup);
     depth_frame_ = declare_parameter<std::string>("depth_frame_id", "d2_depth_optical_frame", startup);
     ir_frame_ = declare_parameter<std::string>("ir_frame_id", "d2_ir_optical_frame", startup);
     if (depth_frame_.empty() || (enable_ir && ir_frame_.empty())) {
@@ -39,7 +41,9 @@ class D2Camera final : public rclcpp::Node {
       ir_ = create_publisher<Image>("ir/image_raw", qos);
     }
     check(d2_start(raw));
-    RCLCPP_INFO(get_logger(), "D2 640x400 @ 30 Hz: %s (16UC1 mm)", depth_->get_topic_name());
+    RCLCPP_INFO(get_logger(), "D2 %dx%d @ 30 Hz: %s (16UC1 mm)",
+                rotate_cw_ ? kHeight : kWidth, rotate_cw_ ? kWidth : kHeight,
+                depth_->get_topic_name());
     if (ir_) {
       RCLCPP_INFO(get_logger(), "Infrared: %s (mono16)", ir_->get_topic_name());
     }
@@ -72,15 +76,28 @@ class D2Camera final : public rclcpp::Node {
     auto image = std::make_unique<Image>();
     image->header.stamp = stamp;
     image->header.frame_id = depth ? depth_frame_ : ir_frame_;
-    image->width = frame.width;
-    image->height = frame.height;
+    image->width = rotate_cw_ ? frame.height : frame.width;
+    image->height = rotate_cw_ ? frame.width : frame.height;
     image->encoding = depth ? sensor_msgs::image_encodings::TYPE_16UC1
                             : sensor_msgs::image_encodings::MONO16;
     image->is_bigendian = false;
-    image->step = frame.stride;
+    image->step = 2 * image->width;
     // The SDK buffer is invalidated by the next read for this sensor.
     const auto *pixels = static_cast<const uint8_t *>(frame.data);
-    image->data.assign(pixels, pixels + frame.bytes);
+    if (rotate_cw_) {
+      // On this D2 the OpenNI streams have the opposite horizontal axis
+      // from UVC before rotation. Reverse it while rotating clockwise:
+      // (x, y) -> (height - 1 - y, width - 1 - x).
+      image->data.resize(frame.bytes);
+      for (int x = 0; x < kWidth; ++x) {
+        auto *row = image->data.data() + (kWidth - 1 - x) * image->step;
+        for (int y = 0; y < kHeight; ++y) {
+          std::memcpy(row + 2 * (kHeight - 1 - y), pixels + y * frame.stride + 2 * x, 2);
+        }
+      }
+    } else {
+      image->data.assign(pixels, pixels + frame.bytes);
+    }
     (depth ? depth_ : ir_)->publish(std::move(image));
   }
 
@@ -93,6 +110,7 @@ class D2Camera final : public rclcpp::Node {
   rclcpp::Publisher<Image>::SharedPtr depth_, ir_;
   std::string depth_frame_, ir_frame_;
   int timeouts_ = 0;
+  bool rotate_cw_ = true;
 };
 }  // namespace
 
